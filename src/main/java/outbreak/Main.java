@@ -48,6 +48,7 @@ public class Main {
     public static void main(String[] args) throws IOException {
         streets = CityLoader.load();
         newGame(Difficulty.NORMAL);
+        ticksPerFrame = 0;  // wait until the player presses start
         publish(0);
 
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT), 0);
@@ -68,7 +69,8 @@ public class Main {
             if (d == null) throw new IOException("no difficulty");
             return () -> newGame(d);
         });
-        Map.of("/", "/web/index.html", "/streets.json", "/streets.json", "/water.json", "/web/water.json")
+        Map.of("/", "/web/index.html", "/style.css", "/web/style.css", "/art.js", "/web/art.js", "/game.js", "/web/game.js",
+               "/streets.json", "/streets.json", "/water.json", "/web/water.json")
            .forEach((url, file) -> server.createContext(url, x -> sendFile(x, url, file)));
         server.start();
 
@@ -183,7 +185,13 @@ public class Main {
             return;
         }
         try (InputStream in = Main.class.getResourceAsStream(file)) {
-            send(x, file.endsWith(".html") ? "text/html; charset=utf-8" : "application/json", in.readAllBytes());
+            String type = switch (file.substring(file.lastIndexOf('.'))) {
+                case ".html" -> "text/html; charset=utf-8";
+                case ".css" -> "text/css; charset=utf-8";
+                case ".js" -> "text/javascript; charset=utf-8";
+                default -> "application/json";
+            };
+            send(x, type, in.readAllBytes());
         }
     }
 
