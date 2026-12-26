@@ -13,7 +13,7 @@ public final class CityLoader {
     /** Row format: [a, b, class, nameId, overRiver, density, x, y, dx, dy, dx, dy, ...] */
     public static List<Street> load() throws IOException {
         ObjectMapper json = new ObjectMapper();
-        try (InputStream s = CityLoader.class.getResourceAsStream("/streets.json");
+        try (InputStream s = CityLoader.class.getResourceAsStream("/static/streets.json");
              InputStream n = CityLoader.class.getResourceAsStream("/names.json")) {
             int[][] rows = json.readValue(s, int[][].class);
             String[] names = json.readValue(n, String[].class);

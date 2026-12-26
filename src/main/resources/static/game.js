@@ -12,7 +12,7 @@ const ROAD = [['#a07f9e', 15], ['#8a6c90', 12], ['#5f4a70', 7], ['#43344f', 3]];
 const view = { x: 4700, y: 4000, zoom: 0.16 };
 const CHARACTERS_FROM = 1.1;  // from this zoom on people are characters instead of dots
 
-// Same order as look() in Main.java; later ones are drawn on top.
+// Same order as look() in GameView.java; later ones are drawn on top.
 const LOOKS = [
   { name: 'calm', color: '#f6dba6', size: 1 }, { name: 'hiding', color: '#94809f', size: 1 }, { name: 'leaving', color: '#4fe08f', size: 1.6 },
   { name: 'frozen', color: '#d99bff', size: 2 }, { name: 'running', color: '#62c8ff', size: 1.7 }, { name: 'bitten', color: '#ff9d2e', size: 2 },
@@ -44,7 +44,10 @@ $('tools').innerHTML = Object.entries(TOOLS).map(([id, t], i) => `<button class=
 $('portrait').innerHTML = PORTRAIT;
 $('traits').innerHTML = Object.entries(TRAITS).map(([id, [name, effect]]) => `<div class="trait" id="t${id}" title="${effect}">${ICONS[id]}<b>${name}</b><span class="pips">${'<i></i>'.repeat(4)}</span></div>`).join('');
 
-const post = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).catch(() => {});
+let socket = null;
+function send(type, details) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, ...details }));
+}
 function pick(id) {
   tool = id;
   for (const button of $('tools').children) button.setAttribute('aria-pressed', button.dataset.tool === id);
@@ -72,39 +75,45 @@ async function load() {
     water.closePath();
   }
   pick('POLICE');
-  await poll();
+  connect();
   requestAnimationFrame(draw);
 }
 
-// Ask the Java engine what is going on, 10 times a second.
-async function poll() {
-  try {
-    const [bytes, status] = await Promise.all([fetch('/people').then(r => r.arrayBuffer()), fetch('/status').then(r => r.json())]);
-    const fresh = new Float32Array(bytes);
-    const newGame = !data || fresh[0] < data[0] || fresh.length !== data.length;
-    if (newGame) {  // nobody should glide across the city
-      previous = data = fresh;
-      facing = new Int8Array(fresh.length / 3).fill(1);
-      effects = [];
-      st.clearRect(0, 0, stains.width, stains.height);
-      game = null;
-    } else if (fresh[0] !== data[0]) {
-      previous = data;
-      data = fresh;
-      arrived = performance.now();
-      noticeChanges();
-    }
-    if (game) noticeEvents(game, status);
-    game = status;
-    if (!started) welcome();
-    drawHeat();
-    panel();
-  } catch (e) {
-    console.warn(e);
-    if (!started) $('text').textContent = 'The engine is not running. Start Main and reload the page.';
+// The server pushes two messages per update: first where everyone is (bytes), then everything else (JSON).
+function connect() {
+  let bytes = null;
+  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/game`);
+  socket.binaryType = 'arraybuffer';
+  socket.onmessage = e => {
+    if (typeof e.data !== 'string') bytes = e.data;
+    else if (bytes) update(new Float32Array(bytes), JSON.parse(e.data));
+  };
+  socket.onclose = () => {  // also called when connecting failed
     $('clock').textContent = 'Offline';
+    if (!started) $('text').textContent = 'The server is not running. Start Main, this page connects by itself.';
+    setTimeout(connect, 1000);
+  };
+}
+
+function update(fresh, status) {
+  const newGame = !data || fresh[0] < data[0] || fresh.length !== data.length;
+  if (newGame) {  // nobody should glide across the city
+    previous = data = fresh;
+    facing = new Int8Array(fresh.length / 3).fill(1);
+    effects = [];
+    st.clearRect(0, 0, stains.width, stains.height);
+    game = null;
+  } else if (fresh[0] !== data[0]) {
+    previous = data;
+    data = fresh;
+    arrived = performance.now();
+    noticeChanges();
   }
-  setTimeout(poll, 100);
+  if (game) noticeEvents(game, status);
+  game = status;
+  if (!started || (newGame && !game.seconds && !game.speed)) welcome();  // also after the server was restarted
+  drawHeat();
+  panel();
 }
 
 function welcome() {
@@ -439,7 +448,7 @@ function use(x, y) {
   if (tool === 'BLOW_BRIDGE' && !game.bridges.some(v => !v.gone && Math.hypot(v.x - x, v.y - y) <= 500)) return say('No bridge here');
   say('-' + cost);
   effects.push({ type: 'ring', x, y, color: TOOLS[tool].color, size: Math.max(60, TOOLS[tool].radius * view.zoom), life: 600 });
-  post('/command', { tool, x, y });
+  send('use', { tool, x, y });
 }
 
 let dragged = 0;
@@ -464,24 +473,24 @@ canvas.addEventListener('wheel', e => {
   touch();
 }, { passive: false });
 $('tools').onclick = e => { const button = e.target.closest('button'); if (button) pick(button.dataset.tool); };
-$('speed').onclick = e => { const button = e.target.closest('button'); if (button) post('/speed', +button.dataset.i); };
+$('speed').onclick = e => { const button = e.target.closest('button'); if (button) send('speed', { index: +button.dataset.i }); };
 $('buttons').onclick = e => {
   const button = e.target.closest('button');
   if (!button) return;
-  post('/new', button.dataset.new);  // a new game also starts the clock
+  send('new', { difficulty: button.dataset.new });  // a new game also starts the clock
   $('overlay').hidden = true;
 };
 addEventListener('keydown', e => {
   if (!game || game.result !== 'RUNNING' || game.seconds === 0) return;  // nothing to control yet, or any more
   const open = !$('overlay').hidden;
   if (e.key === 'Escape') {
-    post('/speed', open ? 1 : 0);
+    send('speed', { index: open ? 1 : 0 });
     if (open) $('overlay').hidden = true;
     else showCard('start', 'Start over?', 'Pick a new game, or press Escape again to go back to this one.');
   }
   if (open) return;
   const id = Object.keys(TOOLS)[e.key - 1];
   if (id) pick(id);
-  if (e.key === ' ') { e.preventDefault(); post('/speed', game.speed ? 0 : 1); }
+  if (e.key === ' ') { e.preventDefault(); send('speed', { index: game.speed ? 0 : 1 }); }
 });
 load();
