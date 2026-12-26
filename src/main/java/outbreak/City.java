@@ -1,0 +1,116 @@
+package outbreak;
+
+import java.util.List;
+
+/**
+ * The city as a graph. An edge is identified by its index in the list of streets.
+ *
+ * The lookup "junction -> its edges" is two plain arrays. All the edge lists are glued
+ * together in one array, and firstEdge says where each junction's part begins:
+ *
+ *   edges of junction n = edges[firstEdge[n]] ... edges[firstEdge[n + 1] - 1]
+ */
+public class City {
+    private final List<Street> streets;
+    private final int nodeCount;
+    private final int[] firstEdge;   // one entry per junction, plus one at the end
+    private final int[] edges;       // every edge is in here twice, once per end
+    private final double[] lengths;  // computed once, because walking asks for it every tick
+
+    public City(List<Street> streets) {
+        this.streets = streets;
+
+        int highest = -1;
+        for (Street s : streets) highest = Math.max(highest, Math.max(s.a(), s.b()));
+        nodeCount = highest + 1;
+
+        // Pass 1: count the edges of junction n, stored one place to the right (n + 1).
+        firstEdge = new int[nodeCount + 1];
+        for (Street s : streets) {
+            firstEdge[s.a() + 1]++;
+            firstEdge[s.b() + 1]++;
+        }
+        // Running total: the counts become starting positions.
+        for (int n = 0; n < nodeCount; n++) firstEdge[n + 1] += firstEdge[n];
+
+        // Pass 2: put every edge into the next free place of both its junctions.
+        edges = new int[2 * streets.size()];
+        int[] nextFree = firstEdge.clone();
+        for (int e = 0; e < streets.size(); e++) {
+            Street s = streets.get(e);
+            edges[nextFree[s.a()]++] = e;
+            edges[nextFree[s.b()]++] = e;
+        }
+
+        lengths = new double[streets.size()];
+        for (int e = 0; e < lengths.length; e++) lengths[e] = measure(e);
+    }
+
+    public int nodeCount() {
+        return nodeCount;
+    }
+
+    public int edgeCount() {
+        return streets.size();
+    }
+
+    /** How many edges touch this junction. */
+    public int degree(int node) {
+        return firstEdge[node + 1] - firstEdge[node];
+    }
+
+    /** The i-th edge at this junction, 0 <= i < degree(node). Any order is fine. */
+    public int edgeAt(int node, int i) {
+        return edges[firstEdge[node] + i];
+    }
+
+    /** Standing at one end of the edge, which junction is at the other end? */
+    public int otherEnd(int edge, int node) {
+        if(streets.get(edge).a() == node) return streets.get(edge).b();
+        return streets.get(edge).a();
+    }
+
+    public Street street(int edge) {
+        return streets.get(edge);
+    }
+
+    /** Length in metres, following the bends. */
+    public double length(int edge) {
+        return lengths[edge];
+    }
+
+    private double measure(int edge) {
+        Street street = streets.get(edge);
+        double result = 0;
+        for(int i = 1; i < street.xs().length; i++){
+            double dx = street.xs()[i] - street.xs()[i-1];
+            double dy = street.ys()[i] - street.ys()[i-1];
+            result += Math.hypot(dx,dy);
+        }
+        return result;
+    }
+
+    /** The point t metres along the edge, measured from junction a. Clamp t to [0, length]. */
+    public Point pointAt(int edge, double t) {
+        Street street = streets.get(edge);
+        double[] xs = street.xs();
+        double[] ys = street.ys();
+
+        t = Math.max(0, Math.min(length(edge), t));   // clamp to [0, length]
+
+        for (int i = 1; i < xs.length; i++) {
+            double dx = xs[i] - xs[i - 1];
+            double dy = ys[i] - ys[i - 1];
+            double piece = Math.hypot(dx, dy);
+
+            if (piece > 0 && t <= piece) {            // we stop on this piece
+                double fraction = t / piece;
+                return new Point(xs[i - 1] + fraction * dx, ys[i - 1] + fraction * dy);
+            }
+            t -= piece;                               // walked past it, go on
+        }
+
+        int last = xs.length - 1;
+        return new Point(xs[last], ys[last]);         // end of the street
+    }
+}
