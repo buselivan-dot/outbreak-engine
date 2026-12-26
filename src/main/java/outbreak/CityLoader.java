@@ -26,7 +26,7 @@ public final class CityLoader {
                     xs[i] = x += r[6 + 2 * i];
                     ys[i] = y += r[7 + 2 * i];
                 }
-                out.add(new Street(r[0], r[1], names[r[3]], xs, ys));
+                out.add(new Street(r[0], r[1], names[r[3]], xs, ys, r[4] == 1));
             }
             return out;
         }

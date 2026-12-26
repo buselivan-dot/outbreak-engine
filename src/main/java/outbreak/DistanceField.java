@@ -1,6 +1,7 @@
 package outbreak;
 
 import java.util.Arrays;
+import java.util.function.IntToDoubleFunction;
 
 /**
  * For every junction: how far is the nearest target along the streets, and which street leads there.
@@ -35,6 +36,9 @@ public class DistanceField {
         improve(city.street(edge).b(), city.length(edge) - t, edge);
     }
 
+    /** A target at a junction. Starting with some metres already on the clock makes it reach less far. */
+    public void addTargetAt(int junction, double startDistance) { improve(junction, startDistance, -1); }
+
     /**
      * Junctions whose distance just got better wait in a queue and offer it to their neighbours.
      * Classic Dijkstra uses a PriorityQueue here. People are everywhere, so the nearest one is usually
@@ -42,6 +46,11 @@ public class DistanceField {
      * result and skips all the sorting.
      */
     public void spread() {
+        spread(edge -> city.isOpen(edge) ? 0 : Double.POSITIVE_INFINITY);
+    }
+
+    /** extraCost says how many metres longer a street feels. Infinity means nobody gets through. */
+    public void spread(IntToDoubleFunction extraCost) {
         int head = 0, size = 0;
         for (int n = 0; n < distance.length; n++) {
             if (reaches(n)) { queue[size++] = n; waiting[n] = true; }
@@ -54,7 +63,7 @@ public class DistanceField {
             for (int i = 0; i < city.degree(here); i++) {
                 int edge = city.edgeAt(here, i);
                 int neighbour = city.otherEnd(edge, here);
-                if (improve(neighbour, distance[here] + city.length(edge), edge) && !waiting[neighbour]) {
+                if (improve(neighbour, distance[here] + city.length(edge) + extraCost.applyAsDouble(edge), edge) && !waiting[neighbour]) {
                     queue[(head + size++) % queue.length] = neighbour;
                     waiting[neighbour] = true;
                 }
@@ -69,10 +78,11 @@ public class DistanceField {
         return true;
     }
 
-    public boolean reaches(int junction) { return next[junction] >= 0; }
+    public boolean reaches(int junction) { return distance[junction] < Double.POSITIVE_INFINITY; }
 
     public double distance(int junction) { return distance[junction]; }
 
+    /** -1 if the target is right here at the junction, or if there is none in range. */
     public int next(int junction) { return next[junction]; }
 
     /** Standing on a street, which way is the nearest target? +1 towards b, -1 towards a, 0 if there is none. */

@@ -23,6 +23,10 @@ public class Person {
     private Reaction reaction = Reaction.CALM;
     private long reactsUntil;    // when hiding or freezing ends
     private double stamina = STAMINA;
+    private DistanceField wayOut;  // set once this person decided to follow an evacuation order
+    private long rotsAt = Long.MAX_VALUE;  // the second a zombie falls apart
+
+    private static final int STAY = -1;  // chooseEdge can return this instead of a street
 
     public Person(int edge, double t, int direction, double speed) {
         this(edge, t, direction, speed, Nature.RUNNER);
@@ -48,7 +52,8 @@ public class Person {
         switch (reaction) {
             case CALM -> {
                 stamina = Math.min(STAMINA, stamina + 0.5);
-                wander(city, random);
+                if (wayOut == null) wander(city, random);
+                else follow(wayOut, city, random);
             }
             case RUNNING -> {
                 stamina = Math.max(0, stamina - 1);
@@ -76,16 +81,16 @@ public class Person {
     private void flee(DistanceField toZombies, City city, RandomGenerator random) {
         int towards = toZombies.directionFrom(edge, t);
         if (towards != 0) direction = -towards;
-        walk(city, junction -> safestEdge(toZombies, city, junction, random));
+        walk(city, currentSpeed(), junction -> leavesAt(city, junction) ? STAY : safestEdge(toZombies, city, junction, random));
     }
 
     private int safestEdge(DistanceField toZombies, City city, int junction, RandomGenerator random) {
-        int best = toZombies.next(junction);  // the street the zombie is on: only if there is no other
+        int best = edge;  // back where we came from, only if there is nothing else
         double bestDistance = -1;
         int equallyGood = 0;
         for (int i = 0; i < city.degree(junction); i++) {
             int candidate = city.edgeAt(junction, i);
-            if (candidate == toZombies.next(junction)) continue;
+            if (candidate == toZombies.next(junction) || !city.isOpen(candidate)) continue;
             double distance = toZombies.distance(city.otherEnd(candidate, junction));
             if (distance > bestDistance) {
                 best = candidate;
@@ -100,19 +105,54 @@ public class Person {
 
     /** One tick = one second of wandering around. */
     public void wander(City city, RandomGenerator random) {
-        walk(city, junction -> randomEdge(city, junction, random));
+        walk(city, currentSpeed(), junction -> randomEdge(city, junction, random));
     }
 
     /** One tick of walking towards the nearest target, or wandering if there is none in range. */
     public void follow(DistanceField field, City city, RandomGenerator random) {
         int towards = field.directionFrom(edge, t);
         if (towards != 0) direction = towards;
-        walk(city, junction -> field.reaches(junction) ? field.next(junction) : randomEdge(city, junction, random));
+        walk(city, currentSpeed(), junction -> {
+            if (leavesAt(city, junction)) return STAY;
+            int next = field.next(junction);
+            return next >= 0 && city.isOpen(next) ? next : randomEdge(city, junction, random);
+        });
     }
 
+    /** Healthy people who run or evacuate are safe once they reach the edge of the city. */
+    private boolean leavesAt(City city, int junction) {
+        if (state != State.HEALTHY || !city.isExit(junction)) return false;
+        state = State.ESCAPED;
+        return true;
+    }
+
+    /** One tick of a zombie: towards the target, clawing at any barricade in the way. */
+    public void hunt(DistanceField target, City city, RandomGenerator random, Infection infection) {
+        int towards = target.directionFrom(edge, t);
+        if (towards != 0) direction = towards;
+        double pace = speed * infection.speed();
+        walk(city, target.reaches(city.street(edge).a()) ? pace : pace * 0.6, junction -> {
+            int next = target.next(junction);
+            if (next < 0) return randomEdge(city, junction, random);
+            if (next == edge || city.isOpen(next)) return next;
+            if (city.isDestroyed(next)) return infection.crossesRiver() ? next : randomEdge(city, junction, random);
+            city.hitBarricade(next, infection.barricadeDamage());
+            return STAY;
+        });
+    }
+
+    /** An evacuation order. People who are hiding won't open the door. */
+    public void evacuate(DistanceField wayOut) {
+        if (state == State.HEALTHY && reaction != Reaction.HIDING) this.wayOut = wayOut;
+    }
+
+    public boolean isLeaving() { return wayOut != null; }
+
+    public void die() { state = State.DEAD; }
+
     /** Moves along the street. At each junction, chooseEdge decides where to go next. */
-    private void walk(City city, IntUnaryOperator chooseEdge) {
-        t += direction * currentSpeed();
+    private void walk(City city, double metres, IntUnaryOperator chooseEdge) {
+        t += direction * metres;
 
         // A loop, not an if: one step can cross several very short streets.
         while (t < 0 || t > city.length(edge)) {
@@ -120,7 +160,12 @@ public class Person {
             int junction = t < 0 ? street.a() : street.b();
             double leftover = t < 0 ? -t : t - city.length(edge);
 
-            edge = chooseEdge.applyAsInt(junction);
+            int chosen = chooseEdge.applyAsInt(junction);
+            if (chosen == STAY) {
+                t = t < 0 ? 0 : city.length(edge);
+                return;
+            }
+            edge = chosen;
 
             // Enter the new street from whichever end this junction is.
             boolean fromStart = city.street(edge).a() == junction;
@@ -133,13 +178,16 @@ public class Person {
     private double currentSpeed() {
         return switch (state) {
             case HEALTHY -> reaction == Reaction.RUNNING && stamina > 0 ? speed * SPRINT : speed;
-            case BITTEN -> speed;
-            case ZOMBIE -> speed * 0.6;
+            case BITTEN, ZOMBIE -> speed;
+            case DEAD, ESCAPED -> 0;
         };
     }
 
-    public void bite(long turnsAt) {
+    public void bite(long turnsAt) { bite(turnsAt, Long.MAX_VALUE); }
+
+    public void bite(long turnsAt, long rotsAt) {
         if (state != State.HEALTHY) return;
+        this.rotsAt = rotsAt;
         state = State.BITTEN;
         reaction = Reaction.CALM;
         this.turnsAt = turnsAt;
@@ -149,21 +197,22 @@ public class Person {
         if (state == State.BITTEN && now >= turnsAt) state = State.ZOMBIE;
     }
 
+    public void rotIfDue(long now) { if (state == State.ZOMBIE && now >= rotsAt) die(); }
+
     public State state() { return state; }
 
     public Reaction reaction() { return reaction; }
 
-    /** A random street, but never the one we came from, unless it's a dead end. */
+    /** A random open street, but never the one we came from, unless there is no other. */
     private int randomEdge(City city, int junction, RandomGenerator random) {
-        int options = city.degree(junction) - 1;
-        if (options == 0) return edge;
-
-        int pick = random.nextInt(options);
-        for (int i = 0; ; i++) {
+        int picked = edge, options = 0;
+        for (int i = 0; i < city.degree(junction); i++) {
             int candidate = city.edgeAt(junction, i);
-            if (candidate == edge) continue;
-            if (pick-- == 0) return candidate;
+            if (candidate == edge || !city.isOpen(candidate)) continue;
+            // Keep the 2nd option with chance 1/2, the 3rd with 1/3...: in the end all are equally likely.
+            if (random.nextInt(++options) == 0) picked = candidate;
         }
+        return picked;
     }
 
     public int edge() { return edge; }
