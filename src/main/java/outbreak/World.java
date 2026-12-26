@@ -10,15 +10,16 @@ public class World {
     static final double BITE_RADIUS = 5;            // metres
     static final double BITE_CHANCE = 0.05;         // per second, for each zombie in reach
     static final int MAX_BITERS = 5;                // more than this can't get to you at once
+    static final double BREAK_IN_CHANCE = 0.0005;   // the same, but for someone hiding indoors
     static final double SMELL_RANGE = 300;          // metres along the streets
-    static final int FIELD_REFRESH = 5;             // seconds between updates of where people are
+    static final int FIELD_REFRESH = 5;             // seconds between updates of who is where
     static final int MIN_INCUBATION = 90, MAX_INCUBATION = 690;  // seconds from bite to zombie
 
     private final City city;
     private final RandomGenerator random;
     private final List<Person> people = new ArrayList<>();
     private final ZombieGrid zombies;
-    private final DistanceField toPeople;
+    private final DistanceField toPeople, toZombies;
     private long seconds;
 
     public World(City city, int population, RandomGenerator random) {
@@ -26,25 +27,34 @@ public class World {
         this.random = random;
         this.zombies = new ZombieGrid(city);
         this.toPeople = new DistanceField(city, SMELL_RANGE);
+        this.toZombies = new DistanceField(city, Person.SAFE);
         spawn(population);
     }
 
     /** One tick = one second in the city. */
     public void step() {
         seconds++;
-        if (seconds % FIELD_REFRESH == 0) refreshField();
+        if (seconds % FIELD_REFRESH == 0) refreshFields();
         for (Person p : people) {
-            if (p.state() == State.ZOMBIE) p.follow(toPeople, city, random);
-            else p.wander(city, random);
+            switch (p.state()) {
+                case HEALTHY -> p.live(toZombies, city, random, seconds);
+                case BITTEN -> p.wander(city, random);
+                case ZOMBIE -> p.follow(toPeople, city, random);
+            }
         }
         spreadInfection();
     }
 
-    private void refreshField() {
-        if (people.stream().noneMatch(p -> p.state() == State.ZOMBIE)) return;  // nobody would use it
+    private void refreshFields() {
+        if (people.stream().noneMatch(p -> p.state() == State.ZOMBIE)) return;  // nobody to run from
         toPeople.clear();
-        for (Person p : people) if (p.state() == State.HEALTHY) toPeople.addTarget(p.edge(), p.t());
+        toZombies.clear();
+        for (Person p : people) {
+            if (p.state() == State.ZOMBIE) toZombies.addTarget(p.edge(), p.t());
+            else if (p.state() == State.HEALTHY && p.reaction() != Reaction.HIDING) toPeople.addTarget(p.edge(), p.t());
+        }
         toPeople.spread();
+        toZombies.spread();
     }
 
     private void spreadInfection() {
@@ -63,7 +73,8 @@ public class World {
         for (Person p : people) {
             if (p.state() != State.HEALTHY) continue;
             int near = Math.min(MAX_BITERS, zombies.countNear(p.position(city), BITE_RADIUS));
-            if (near > 0 && random.nextDouble() < near * BITE_CHANCE) {
+            double chance = p.reaction() == Reaction.HIDING ? BREAK_IN_CHANCE : BITE_CHANCE;
+            if (near > 0 && random.nextDouble() < near * chance) {
                 p.bite(seconds + random.nextInt(MIN_INCUBATION, MAX_INCUBATION));
             }
         }
@@ -84,6 +95,10 @@ public class World {
 
     public long count(State state) { return people.stream().filter(p -> p.state() == state).count(); }
 
+    public long count(Reaction reaction) {
+        return people.stream().filter(p -> p.state() == State.HEALTHY && p.reaction() == reaction).count();
+    }
+
     /**
      * Spreads people evenly per metre of street, so a 200 m street gets about 20x more than a 10 m one.
      * Imagine all streets laid end to end: pick a random metre on that line, then find whose it is.
@@ -98,8 +113,13 @@ public class World {
             double t = random.nextDouble() * city.length(edge);
             int direction = random.nextBoolean() ? 1 : -1;
             double speed = 0.8 + random.nextDouble() * 0.8;  // slow walk to brisk walk, in m/s
-            people.add(new Person(edge, t, direction, speed));
+            people.add(new Person(edge, t, direction, speed, randomNature()));
         }
+    }
+
+    private Nature randomNature() {
+        double r = random.nextDouble();
+        return r < 0.6 ? Nature.RUNNER : r < 0.85 ? Nature.HIDER : Nature.FREEZER;  // 60 / 25 / 15 %
     }
 
     /** Binary search: the first position whose value is above the target. */

@@ -84,6 +84,13 @@ public class DistanceField {
         return left < right ? -1 : 1;
     }
 
+    /** Metres to the nearest target from a spot on a street, infinity if there is none in range. */
+    public double distanceFrom(int edge, double t) {
+        int a = city.street(edge).a(), b = city.street(edge).b();
+        double toB = city.length(edge) - t;
+        return Math.min(cost(edge, a, t, b, toB), cost(edge, b, toB, a, t));
+    }
+
     /** Metres to the nearest target when walking towards this end of the street. */
     private double cost(int edge, int end, double toEnd, int other, double toOther) {
         double best = Double.POSITIVE_INFINITY;

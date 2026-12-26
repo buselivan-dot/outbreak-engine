@@ -11,6 +11,10 @@ import java.util.List;
  *   edges of junction n = edges[firstEdge[n]] ... edges[firstEdge[n + 1] - 1]
  */
 public class City {
+    // The map data has a few streets that are 0 m long. Crossing one would use up none of the step,
+    // so someone running back and forth over it would never finish their tick.
+    private static final double SHORTEST = 1;
+
     private final List<Street> streets;
     private final int nodeCount;
     private final int[] firstEdge;   // one entry per junction, plus one at the end
@@ -43,7 +47,7 @@ public class City {
         }
 
         lengths = new double[streets.size()];
-        for (int e = 0; e < lengths.length; e++) lengths[e] = measure(e);
+        for (int e = 0; e < lengths.length; e++) lengths[e] = Math.max(SHORTEST, measure(e));
     }
 
     public int nodeCount() {

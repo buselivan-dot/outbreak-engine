@@ -56,15 +56,29 @@ public class Main {
         System.out.println("Open http://localhost:" + PORT);
     }
 
-    /** Raw 4-byte floats: seconds, msPerTick, then x, y and state of every person. The browser reads it as a Float32Array. */
+    /** Raw 4-byte floats: seconds, msPerTick, then x, y and look of every person. The browser reads it as a Float32Array. */
     static byte[] encode(World world, double msPerTick) {
         ByteBuffer out = ByteBuffer.allocate(4 * (2 + 3 * world.people().size())).order(ByteOrder.LITTLE_ENDIAN);
         out.putFloat(world.seconds()).putFloat((float) msPerTick);
         for (Person p : world.people()) {
             Point at = p.position(world.city());
-            out.putFloat((float) at.x()).putFloat((float) at.y()).putFloat(p.state().ordinal());
+            out.putFloat((float) at.x()).putFloat((float) at.y()).putFloat(look(p));
         }
         return out.array();
+    }
+
+    /** Which colour the browser should use. The numbers match LOOKS in index.html. */
+    static int look(Person p) {
+        return switch (p.state()) {
+            case HEALTHY -> switch (p.reaction()) {
+                case CALM -> 0;
+                case HIDING -> 1;
+                case FROZEN -> 2;
+                case RUNNING -> 3;
+            };
+            case BITTEN -> 4;
+            case ZOMBIE -> 5;
+        };
     }
 
     /** POST /infect with the body "x,y" in metres. */

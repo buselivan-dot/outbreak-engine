@@ -6,10 +6,13 @@ body{margin:0;overflow:hidden;font:16px/1.4 system-ui,sans-serif;color:#16181b;b
 canvas{position:fixed;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
 #info{position:fixed;left:16px;top:16px;background:#ff8a1f;padding:10px 14px;border-radius:8px}
 #info b{display:block;font-size:22px}
+#counts{display:grid;grid-template-columns:auto auto 1fr;gap:2px 8px;align-items:center;font-weight:600}
+#counts i{width:12px;height:12px;border:2px solid #fff}#counts [id]{text-align:right;font-variant-numeric:tabular-nums}
+#time{font-size:14px}
 a{position:fixed;right:8px;bottom:6px;font-size:13px;color:inherit;background:#fff;padding:0 6px}
 </style></head><body>
 <canvas id="map"></canvas>
-<div id="info"><b id="title">Loading the city</b><span id="time"></span></div>
+<div id="info"><b id="title">Loading the city</b><div id="counts"></div><span id="time"></span></div>
 <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
 <script>
 const canvas = document.getElementById('map'), g = canvas.getContext('2d');
@@ -17,6 +20,9 @@ const base = document.createElement('canvas'), b = base.getContext('2d');  // st
 const COLORS = ['#a9a299', '#a9a299', '#cdc8c0', '#dcd8d1'], WIDTHS = [14, 11, 7, 3];
 const roads = COLORS.map(() => new Path2D()), water = new Path2D();
 const view = { x: 4700, y: 4000, zoom: 0.16 };
+// name, colour, size. Same order as look() in Main.java; later ones are drawn on top.
+const LOOKS = [['calm', '#16181b', 1], ['hiding', '#8f8a99', 1], ['frozen', '#8a2be2', 2], ['running', '#0b5fff', 1.6], ['bitten', '#e07a00', 2], ['zombies', '#d4001a', 2]];
+document.getElementById('counts').innerHTML = LOOKS.map(([name, color], i) => `<i style="background:${color}"></i><span id="n${i}">0</span><span>${name}</span>`).join('');
 let changed = 0, drawn = null;           // when the view last changed, and the view the streets were drawn for
 let data = null, previous = null, arrived = 0;
 
@@ -42,11 +48,11 @@ async function poll() {
   try {
     const fresh = new Float32Array(await (await fetch('/people')).arrayBuffer());
     if (!data || fresh[0] !== data[0]) { previous = data ?? fresh; data = fresh; arrived = performance.now(); }
-    const count = [0, 0, 0];
+    const count = LOOKS.map(() => 0);
     for (let i = 4; i < data.length; i += 3) count[data[i]]++;
-    const [healthy, bitten, zombies] = count.map(n => n.toLocaleString('en'));
-    document.getElementById('title').textContent = count[1] + count[2]
-      ? `${healthy} healthy, ${bitten} bitten, ${zombies} zombies` : 'Click the map to infect someone';
+    const sick = count[4] + count[5];
+    document.getElementById('title').textContent = sick ? '' : 'Click the map to infect someone';
+    LOOKS.forEach((look, i) => document.getElementById('n' + i).textContent = count[i].toLocaleString('en'));
     time.textContent = `${Math.floor(data[0] / 60)} min in the city, ${data[1].toFixed(2)} ms per tick`;
   } catch { time.textContent = 'The engine is not running'; }
   setTimeout(poll, 100);
@@ -81,12 +87,11 @@ function draw() {
   setView(g, k);
   const glide = Math.min(1, (performance.now() - arrived) / 110);  // move smoothly from the last position to the new one
   const size = Math.max(2 / view.zoom, 3);
-  // healthy, bitten, zombie: the sick ones are drawn last and bigger, so they stay visible
-  [['#16181b', 1], ['#e07a00', 2], ['#d4001a', 2]].forEach(([color, scale], state) => {
+  LOOKS.forEach(([, color, scale], look) => {
     g.fillStyle = color;
     const s = size * scale;
     for (let i = 2; i < data.length; i += 3) {
-      if (data[i + 2] !== state) continue;
+      if (data[i + 2] !== look) continue;
       const x = previous[i] + (data[i] - previous[i]) * glide, y = previous[i + 1] + (data[i + 1] - previous[i + 1]) * glide;
       g.fillRect(x - s / 2, y - s / 2, s, s);
     }
