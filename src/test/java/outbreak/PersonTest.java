@@ -11,14 +11,14 @@ class PersonTest {
 
     @Test void carriesLeftoverMetresIntoTheNextStreet() {
         Person p = new Person(0, 8, 1, 5);  // 2 m before the end, takes a 5 m step
-        p.step(TINY, new Random(1));
+        p.wander(TINY, new Random(1));
         assertEquals(1, p.edge());
         CityTest.assertPoint(10, 3, p.position(TINY));
     }
 
     @Test void turnsAroundAtADeadEnd() {
         Person p = new Person(0, 2, -1, 5);  // junction 0 is a dead end
-        p.step(TINY, new Random(1));
+        p.wander(TINY, new Random(1));
         assertEquals(0, p.edge());
         CityTest.assertPoint(3, 0, p.position(TINY));
     }
@@ -32,7 +32,7 @@ class PersonTest {
         int[] taken = new int[3];
         for (int i = 0; i < 1000; i++) {
             Person p = new Person(0, 9, 1, 2);
-            p.step(star, random);
+            p.wander(star, random);
             taken[p.edge()]++;
         }
         assertEquals(0, taken[0]);
@@ -45,7 +45,7 @@ class PersonTest {
         Random random = new Random(7);
         Point before = p.position(city);
         for (int i = 0; i < 200_000; i++) {
-            p.step(city, random);
+            p.wander(city, random);
             Point now = p.position(city);
             double moved = Math.hypot(now.x() - before.x(), now.y() - before.y());
             assertTrue(moved <= 1.4 + 1e-6, "tick " + i + " jumped " + moved + " m");

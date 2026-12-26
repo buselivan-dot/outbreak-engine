@@ -1,5 +1,6 @@
 package outbreak;
 
+import java.util.function.IntUnaryOperator;
 import java.util.random.RandomGenerator;
 
 /** Someone walking the streets, alive or not: on an edge, t metres from its junction a. */
@@ -18,8 +19,20 @@ public class Person {
         this.speed = speed;
     }
 
-    /** One tick = one second. */
-    public void step(City city, RandomGenerator random) {
+    /** One tick = one second of wandering around. */
+    public void wander(City city, RandomGenerator random) {
+        walk(city, junction -> randomEdge(city, junction, random));
+    }
+
+    /** One tick of walking towards the nearest target, or wandering if there is none in range. */
+    public void follow(DistanceField field, City city, RandomGenerator random) {
+        int towards = field.directionFrom(edge, t);
+        if (towards != 0) direction = towards;
+        walk(city, junction -> field.reaches(junction) ? field.next(junction) : randomEdge(city, junction, random));
+    }
+
+    /** Moves along the street. At each junction, chooseEdge decides where to go next. */
+    private void walk(City city, IntUnaryOperator chooseEdge) {
         t += direction * currentSpeed();
 
         // A loop, not an if: one step can cross several very short streets.
@@ -28,7 +41,7 @@ public class Person {
             int junction = t < 0 ? street.a() : street.b();
             double leftover = t < 0 ? -t : t - city.length(edge);
 
-            edge = nextEdge(city, junction, random);
+            edge = chooseEdge.applyAsInt(junction);
 
             // Enter the new street from whichever end this junction is.
             boolean fromStart = city.street(edge).a() == junction;
@@ -58,7 +71,7 @@ public class Person {
     public State state() { return state; }
 
     /** A random street, but never the one we came from, unless it's a dead end. */
-    private int nextEdge(City city, int junction, RandomGenerator random) {
+    private int randomEdge(City city, int junction, RandomGenerator random) {
         int options = city.degree(junction) - 1;
         if (options == 0) return edge;
 
@@ -71,6 +84,8 @@ public class Person {
     }
 
     public int edge() { return edge; }
+
+    public double t() { return t; }
 
     public Point position(City city) { return city.pointAt(edge, t); }
 }

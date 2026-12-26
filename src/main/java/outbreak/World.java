@@ -10,26 +10,41 @@ public class World {
     static final double BITE_RADIUS = 5;            // metres
     static final double BITE_CHANCE = 0.05;         // per second, for each zombie in reach
     static final int MAX_BITERS = 5;                // more than this can't get to you at once
+    static final double SMELL_RANGE = 300;          // metres along the streets
+    static final int FIELD_REFRESH = 5;             // seconds between updates of where people are
     static final int MIN_INCUBATION = 90, MAX_INCUBATION = 690;  // seconds from bite to zombie
 
     private final City city;
     private final RandomGenerator random;
     private final List<Person> people = new ArrayList<>();
     private final ZombieGrid zombies;
+    private final DistanceField toPeople;
     private long seconds;
 
     public World(City city, int population, RandomGenerator random) {
         this.city = city;
         this.random = random;
         this.zombies = new ZombieGrid(city);
+        this.toPeople = new DistanceField(city, SMELL_RANGE);
         spawn(population);
     }
 
     /** One tick = one second in the city. */
     public void step() {
         seconds++;
-        for (Person p : people) p.step(city, random);
+        if (seconds % FIELD_REFRESH == 0) refreshField();
+        for (Person p : people) {
+            if (p.state() == State.ZOMBIE) p.follow(toPeople, city, random);
+            else p.wander(city, random);
+        }
         spreadInfection();
+    }
+
+    private void refreshField() {
+        if (people.stream().noneMatch(p -> p.state() == State.ZOMBIE)) return;  // nobody would use it
+        toPeople.clear();
+        for (Person p : people) if (p.state() == State.HEALTHY) toPeople.addTarget(p.edge(), p.t());
+        toPeople.spread();
     }
 
     private void spreadInfection() {
