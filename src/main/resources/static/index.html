@@ -12,6 +12,7 @@
   <div class="row"><b id="clock">00:00</b><span id="speed"></span></div>
   <div id="ratio"></div>
   <div id="counts"></div>
+  <button id="invite" hidden title="Copy the link to this game"></button>
 </section>
 
 <section id="infection" class="panel">
@@ -33,6 +34,7 @@
   <h1 id="title">Bratislava outbreak</h1>
   <p id="text">Loading the city...</p>
   <div id="buttons" hidden><button class="go" data-new="NORMAL">Normal game</button><button class="go hard" data-new="HARD">Hard game</button></div>
+  <form id="join" hidden><label for="code">Have a code?</label><input id="code" maxlength="4" autocomplete="off" spellcheck="false" placeholder="K7XQ"><button>Join</button></form>
 </div></div>
 <a id="credit" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
 <script src="/art.js"></script>

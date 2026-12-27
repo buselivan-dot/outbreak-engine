@@ -40,13 +40,14 @@ final class GameView {
     }
 
     /** Everything except the people. It is small, so readable JSON is fine here. */
-    static Map<String, Object> status(Game game, int speed, double msPerTick) {
+    static Map<String, Object> status(Game game, int speed, int players, double msPerTick) {
         World world = game.world();
         Infection infection = world.infection();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("seconds", world.seconds());
         out.put("msPerTick", msPerTick);
         out.put("speed", speed);
+        out.put("players", players);
         out.put("result", game.result());
         out.put("saved", game.saved());
         out.put("escaped", world.count(State.ESCAPED));

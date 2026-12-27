@@ -70,7 +70,7 @@ h2 { font-size: 21px; margin: 0; }
 #hint { width: 230px; font-size: 14px; display: flex; align-items: center; }
 
 #overlay { position: fixed; inset: 0; display: grid; place-items: center; background: #140c1cb0; padding: 16px; }
-#overlay[hidden], #buttons[hidden] { display: none; }
+#overlay[hidden], #buttons[hidden], #join[hidden], #invite[hidden] { display: none; }
 #card { width: min(560px, 100%); max-height: 100%; overflow: auto; border-radius: 18px; background: #2c2039; border: 3px solid var(--orange); text-align: center; }
 #scene svg { width: 100%; height: auto; }
 #card h1 { font-size: 46px; font-weight: 800; margin: 14px 20px 4px; }
@@ -79,6 +79,12 @@ h2 { font-size: 21px; margin: 0; }
 .go { font-size: 22px; padding: 12px 26px; border-radius: 10px; background: var(--orange); color: var(--dark); box-shadow: 0 4px 0 #a84e00; }
 .go.hard { background: var(--blood); color: #fff; box-shadow: 0 4px 0 #7d0a1b; }
 .go:active { transform: translateY(3px); box-shadow: none; }
+#join { display: flex; gap: 8px; justify-content: center; align-items: center; padding: 0 20px 22px; }
+#join input { width: 92px; height: 44px; text-align: center; text-transform: uppercase; font: 700 22px "Barlow Condensed", "Arial Narrow", sans-serif; letter-spacing: 2px; border: 2px solid var(--line); border-radius: 8px; background: var(--dark); color: var(--ink); }
+#join input::placeholder { color: #7a6390; }
+#join button { height: 44px; padding: 0 18px; border-radius: 8px; background: #47345a; }
+#invite { display: flex; justify-content: space-between; width: 100%; min-height: 40px; align-items: center; margin-top: 10px; padding: 0 12px; border-radius: 8px; background: #47345a; }
+#invite b { letter-spacing: 2px; font-size: 20px; }
 #credit { position: fixed; right: 8px; bottom: 4px; font-size: 13px; color: var(--soft); }
 
 @media (max-width: 1080px) { #hint { display: none; } }

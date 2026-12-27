@@ -6,46 +6,59 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.websocket.ContainerProvider;
 import jakarta.websocket.WebSocketContainer;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.socket.BinaryMessage;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.handler.AbstractWebSocketHandler;
 
-/** Starts the real server on a free port and plays through a real WebSocket. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+/** Starts the real server on a free port and plays through real WebSockets. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "game.max-rooms=3")
 class GameSocketTest {
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
+    @Autowired TestRestTemplate http;
+    @Autowired Rooms rooms;
 
-    Player player;
+    final List<Player> players = new ArrayList<>();
 
     /** What a browser tab does: remembers every status it gets, and the size of the last positions. */
     class Player extends AbstractWebSocketHandler {
         final BlockingQueue<JsonNode> statuses = new LinkedBlockingQueue<>();
+        final CompletableFuture<CloseStatus> closed = new CompletableFuture<>();
         final WebSocketSession session;
         volatile int bytes;
 
-        Player() throws Exception {
+        Player(String code) throws Exception {
             WebSocketContainer container = ContainerProvider.getWebSocketContainer();
             container.setDefaultMaxBinaryMessageBufferSize(1_000_000);
             container.setDefaultMaxTextMessageBufferSize(1_000_000);
-            session = new StandardWebSocketClient(container).execute(this, "ws://localhost:" + port + "/game").get(10, TimeUnit.SECONDS);
+            session = new StandardWebSocketClient(container).execute(this, "ws://localhost:" + port + "/game?code=" + code).get(10, TimeUnit.SECONDS);
+            players.add(this);
         }
 
         @Override protected void handleBinaryMessage(WebSocketSession s, BinaryMessage m) { bytes = m.getPayloadLength(); }
 
         @Override protected void handleTextMessage(WebSocketSession s, TextMessage m) throws Exception { statuses.add(json.readTree(m.getPayload())); }
+
+        @Override public void afterConnectionClosed(WebSocketSession s, CloseStatus status) { closed.complete(status); }
 
         void send(String message) throws Exception { session.sendMessage(new TextMessage(message)); }
 
@@ -59,35 +72,81 @@ class GameSocketTest {
         }
     }
 
-    @BeforeEach void open() throws Exception { player = new Player(); }
+    String newGame() { return http.postForObject("/games", Map.of("difficulty", "NORMAL"), JsonNode.class).get("code").asText(); }
 
-    @AfterEach void close() throws Exception { player.session.close(); }
+    @AfterEach void everybodyLeaves() throws Exception {
+        for (Player p : players) p.session.close();
+        for (int i = 0; i < 100 && newestStillOpen(); i++) Thread.sleep(50);
+    }
 
-    @Test void showsTheCityRightAwayAndRunsAfterStart() throws Exception {
-        player.waitFor("first picture", s -> true);
-        assertEquals(4 * (1 + 3 * GameLoop.POPULATION), player.bytes);
-        player.send("{\"type\":\"new\",\"difficulty\":\"HARD\"}");
-        player.waitFor("time passes", s -> s.get("seconds").asLong() > 10 && s.get("speed").asInt() == 1);
+    boolean newestStillOpen() {  // the server needs a moment to notice that we left
+        rooms.closeAbandoned(Instant.now().plusSeconds(1));
+        return rooms.count() > 0;
+    }
+
+    @Test void aNewGameRunsRightAway() throws Exception {
+        String code = newGame();
+        assertTrue(code.matches("[A-Z2-9]{4}"), code);
+        Player p = new Player(code);
+        p.waitFor("time passes", s -> s.get("seconds").asLong() > 10 && s.get("speed").asInt() == 1);
+        assertEquals(4 * (1 + 3 * Room.POPULATION), p.bytes);
     }
 
     @Test void clicksReachTheGame() throws Exception {
-        player.send("{\"type\":\"new\",\"difficulty\":\"NORMAL\"}");
-        player.send("{\"type\":\"use\",\"tool\":\"POLICE\",\"x\":4500,\"y\":3500}");
-        JsonNode s = player.waitFor("police arrive", n -> n.get("squads").size() == 1);
+        Player p = new Player(newGame());
+        p.send("{\"type\":\"use\",\"tool\":\"POLICE\",\"x\":4500,\"y\":3500}");
+        JsonNode s = p.waitFor("police arrive", n -> n.get("squads").size() == 1);
         assertTrue(s.get("budget").asInt() < Game.START_BUDGET);
     }
 
     @Test void nonsenseIsIgnored() throws Exception {
-        for (String bad : new String[]{"hello", "null", "{\"type\":\"nuke\"}", "{\"type\":\"use\"}", "{\"type\":\"speed\",\"index\":99}", "{\"type\":\"new\"}"}) player.send(bad);
-        player.send("{\"type\":\"new\",\"difficulty\":\"NORMAL\"}");
-        player.waitFor("still playing", s -> s.get("seconds").asLong() > 0);
+        Player p = new Player(newGame());
+        for (String bad : new String[]{"hello", "null", "{\"type\":\"nuke\"}", "{\"type\":\"use\"}", "{\"type\":\"speed\",\"index\":99}", "{\"type\":\"new\"}"}) p.send(bad);
+        p.send("{\"type\":\"use\",\"tool\":\"SIREN\",\"x\":4500,\"y\":3500}");
+        p.waitFor("still playing", s -> s.get("sirens").size() == 1);
     }
 
-    @Test void twoTabsSeeTheSameGame() throws Exception {
-        Player second = new Player();
-        player.send("{\"type\":\"new\",\"difficulty\":\"NORMAL\"}");
-        player.send("{\"type\":\"use\",\"tool\":\"SIREN\",\"x\":4500,\"y\":3500}");
-        second.waitFor("the siren of the first player", s -> s.get("sirens").size() == 1);
-        second.session.close();
+    @Test void friendsWithTheSameCodeShareAGameAndOthersDoNot() throws Exception {
+        String code = newGame();
+        Player me = new Player(code), friend = new Player(code.toLowerCase()), stranger = new Player(newGame());
+        me.send("{\"type\":\"use\",\"tool\":\"SIREN\",\"x\":4500,\"y\":3500}");
+        JsonNode seen = friend.waitFor("the siren", s -> s.get("sirens").size() == 1);
+        assertEquals(2, seen.get("players").asInt());
+        long now = stranger.waitFor("anything", s -> true).get("seconds").asLong();
+        JsonNode other = stranger.waitFor("a bit later", s -> s.get("seconds").asLong() > now + 30);
+        assertEquals(0, other.get("sirens").size());
+        assertEquals(1, other.get("players").asInt());
+    }
+
+    @Test void losingTheConnectionDoesNotLoseTheGame() throws Exception {
+        String code = newGame();
+        Player before = new Player(code);
+        before.send("{\"type\":\"use\",\"tool\":\"BARRICADE\",\"x\":4500,\"y\":3500}");
+        before.waitFor("the barricade", s -> s.get("barricades").size() == 1);
+        before.session.close();
+        Thread.sleep(500);
+        rooms.closeAbandoned(Instant.now().minusSeconds(60));  // it was left a moment ago, so it stays
+        JsonNode s = new Player(code).waitFor("the same game", n -> true);
+        assertEquals(1, s.get("barricades").size());
+    }
+
+    @Test void abandonedGamesAreDeleted() throws Exception {
+        String empty = newGame(), played = newGame();
+        Player p = new Player(played);
+        p.waitFor("in the game", s -> true);
+        rooms.closeAbandoned(Instant.now().plusSeconds(1));
+        assertTrue(rooms.find(empty).isEmpty());
+        assertTrue(rooms.find(played).isPresent(), "someone is still playing");
+    }
+
+    @Test void anUnknownCodeIsRefused() throws Exception {
+        assertEquals(4404, new Player("NOPE").closed.get(5, TimeUnit.SECONDS).getCode());
+    }
+
+    @Test void aFullServerSaysSo() {
+        for (int i = 0; i < 3; i++) newGame();
+        ResponseEntity<String> answer = http.postForEntity("/games", Map.of("difficulty", "HARD"), String.class);
+        assertEquals(503, answer.getStatusCode().value());
+        assertEquals(400, http.postForEntity("/games", Map.of("difficulty", "EASY"), String.class).getStatusCode().value());
     }
 }

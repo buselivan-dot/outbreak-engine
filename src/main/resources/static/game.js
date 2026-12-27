@@ -32,7 +32,8 @@ const TRAITS = { TOUGH: ['Tough', 'Police hit less'], WISE: ['Wise', 'Sirens rea
 
 let changed = 0, drawn = null;           // when the view last changed, and the view the streets were drawn for
 let data = null, previous = null, arrived = 0, game = null, tool = 'POLICE', mouse = null;
-let facing = null, effects = [], shake = 0, started = false, newsKey = '';
+let facing = null, effects = [], shake = 0, newsKey = '';
+let code = new URLSearchParams(location.search).get('game')?.toUpperCase();  // the game we are in, also after a refresh
 
 // ---- panels ----
 const faces = [face('calm', 0), face('hiding'), face('leaving', 3), face('frozen', 4), face('running', 1, 0.2), face('bitten', 5), face('zombie', 0), svg('<path d="M10 4H4v16h6M9 12h12M16 6l6 6-6 6" stroke="#4fe08f" stroke-width="3"/>')];
@@ -53,12 +54,21 @@ function pick(id) {
   for (const button of $('tools').children) button.setAttribute('aria-pressed', button.dataset.tool === id);
   $('hint').textContent = TOOLS[id].hint;
 }
-function showCard(mood, title, text) {
+function showCard(mood, title, text, joining = false) {
   $('scene').innerHTML = scene(mood);
   $('title').textContent = title;
   $('text').textContent = text;
   $('buttons').hidden = false;
+  $('join').hidden = !joining;
   $('overlay').hidden = false;
+}
+function showStart(title = 'Bratislava outbreak', text = 'You run the crisis team. Save at least half of the city.\nEverything you do makes noise, and noise attracts zombies. Repeat a trick and the infection learns to beat it.') {
+  showCard('start', title, text, true);
+}
+function showEnd() {
+  const won = game.result === 'WON';
+  showCard(won ? 'won' : 'lost', won ? 'You saved Bratislava' : 'Bratislava has fallen',
+    `You saved ${game.saved.toLocaleString('en')} people in ${clock(game.seconds)} hours. ${game.escaped.toLocaleString('en')} of them left the city.${won ? '' : '\nYou need at least half of the city to win.'}`);
 }
 
 async function load() {
@@ -75,23 +85,52 @@ async function load() {
     water.closePath();
   }
   pick('POLICE');
-  connect();
+  code ? connect() : showStart();
   requestAnimationFrame(draw);
 }
 
+async function openGame(difficulty) {
+  try {
+    const answer = await fetch('/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ difficulty }) });
+    if (answer.status === 503) return showStart('The server is full', 'Too many games are running right now. Try again in a few minutes.');
+    enter((await answer.json()).code);
+  } catch {
+    showStart('No connection', 'The server is not answering. Is Main running?');
+  }
+}
+
+function enter(newCode) {
+  code = newCode;
+  history.pushState(null, '', '/?game=' + code);  // the code is in the address, so a refresh brings you back
+  connect();
+}
+
+function leaveGame() {
+  code = socket = data = previous = game = null;
+  $('invite').hidden = true;
+  history.replaceState(null, '', '/');
+}
+
 // The server pushes two messages per update: first where everyone is (bytes), then everything else (JSON).
+const NO_SUCH_GAME = 4404;  // the same number as in GameSocket.java
 function connect() {
   let bytes = null;
-  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/game`);
-  socket.binaryType = 'arraybuffer';
-  socket.onmessage = e => {
+  const mine = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/game?code=${encodeURIComponent(code)}`);
+  mine.binaryType = 'arraybuffer';
+  mine.onmessage = e => {
     if (typeof e.data !== 'string') bytes = e.data;
     else if (bytes) update(new Float32Array(bytes), JSON.parse(e.data));
   };
-  socket.onclose = () => {  // also called when connecting failed
+  mine.onclose = e => {  // also called when connecting failed
+    if (mine !== socket) return;
+    if (e.code === NO_SUCH_GAME) {
+      const gone = code;
+      leaveGame();
+      return showStart('Game not found', `There is no game with the code ${gone}. Games are deleted when nobody has them open for half an hour.`);
+    }
     $('clock').textContent = 'Offline';
-    if (!started) $('text').textContent = 'The server is not running. Start Main, this page connects by itself.';
-    setTimeout(connect, 1000);
+    if (!game) $('text').textContent = 'The server is not answering. This page keeps trying.';
+    setTimeout(() => { if (mine === socket) connect(); }, 1000);  // the same game continues where it stopped
   };
 }
 
@@ -109,17 +148,13 @@ function update(fresh, status) {
     arrived = performance.now();
     noticeChanges();
   }
+  const before = game?.result;
   if (game) noticeEvents(game, status);
   game = status;
-  if (!started || (newGame && !game.seconds && !game.speed)) welcome();  // also after the server was restarted
+  if (newGame) game.result === 'RUNNING' ? $('overlay').hidden = true : showEnd();
+  if (before === 'RUNNING' && game.result !== 'RUNNING') showEnd();
   drawHeat();
   panel();
-}
-
-function welcome() {
-  started = true;
-  if (game.seconds > 0) { $('overlay').hidden = true; return; }  // reloaded in the middle of a game
-  showCard('start', 'Bratislava outbreak', 'You run the crisis team. Save at least half of the city.\nEverything you do makes noise, and noise attracts zombies. Repeat a trick and the infection learns to beat it.');
 }
 
 const clock = s => `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}`;
@@ -137,6 +172,9 @@ function panel() {
   $('clock').title = game.msPerTick.toFixed(1) + ' ms per tick';
   [...$('speed').children].forEach((button, i) => button.setAttribute('aria-pressed', i === game.speed));
   $('money').textContent = game.budget;
+  $('invite').hidden = false;
+  if (!copied) $('invite').innerHTML = `<span>Game <b></b></span><span>${game.players} playing</span>`;
+  if (!copied) $('invite').querySelector('b').textContent = code;
   $('purse').firstChild.style.width = game.budget / 2 + '%';
   for (const button of $('tools').children) {
     const cost = game.costs[button.dataset.tool];
@@ -204,11 +242,6 @@ function noticeEvents(old, now) {
     void $('t' + id).offsetWidth;  // makes the browser start the animation again
     $('t' + id).classList.add('new');
   }
-  if (now.result !== 'RUNNING' && old.result === 'RUNNING') {
-    const won = now.result === 'WON';
-    showCard(won ? 'won' : 'lost', won ? 'You saved Bratislava' : 'Bratislava has fallen',
-      `You saved ${now.saved.toLocaleString('en')} people in ${clock(now.seconds)} hours. ${now.escaped.toLocaleString('en')} of them left the city.${won ? '' : '\nYou need at least half of the city to win.'}`);
-  }
 }
 
 // ---- the map ----
@@ -269,12 +302,12 @@ function draw(now) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = '#1f1729';
   g.fillRect(0, 0, canvas.width, canvas.height);
-  if (!data || !game) return;
   let jx = 0, jy = 0;
   if (shake > 0) { shake -= 16; const f = shake / 900 * 14; jx = (Math.random() - 0.5) * f; jy = (Math.random() - 0.5) * f; }
   const scale = view.zoom / drawn.zoom;
   g.drawImage(base, canvas.width / 2 * (1 - scale) + (drawn.x - view.x) * k + jx, canvas.height / 2 * (1 - scale) + (drawn.y - view.y) * k + jy,
     base.width * scale, base.height * scale);
+  if (!data || !game) return;
   setView(g, k);
   g.translate(jx / k, jy / k);
   g.globalAlpha = view.zoom < CHARACTERS_FROM ? 0.9 : 0.6;
@@ -451,6 +484,14 @@ function use(x, y) {
   send('use', { tool, x, y });
 }
 
+let copied = 0;
+$('invite').onclick = async () => {
+  try { await navigator.clipboard.writeText(location.href); $('invite').textContent = 'Link copied, send it to a friend'; }
+  catch { $('invite').textContent = location.href; }  // the browser said no, so at least show it
+  clearTimeout(copied);
+  copied = setTimeout(() => copied = 0, 2500);
+};
+
 let dragged = 0;
 addEventListener('resize', () => drawn = null);
 canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); dragged = 0; });
@@ -477,11 +518,17 @@ $('speed').onclick = e => { const button = e.target.closest('button'); if (butto
 $('buttons').onclick = e => {
   const button = e.target.closest('button');
   if (!button) return;
-  send('new', { difficulty: button.dataset.new });  // a new game also starts the clock
-  $('overlay').hidden = true;
+  const difficulty = button.dataset.new;
+  code ? send('new', { difficulty }) : openGame(difficulty);  // inside a game everybody stays together
 };
+$('join').onsubmit = e => {
+  e.preventDefault();
+  const typed = $('code').value.trim().toUpperCase();
+  if (typed) enter(typed);
+};
+addEventListener('popstate', () => location.reload());  // the Back button
 addEventListener('keydown', e => {
-  if (!game || game.result !== 'RUNNING' || game.seconds === 0) return;  // nothing to control yet, or any more
+  if (!game || game.result !== 'RUNNING') return;  // nothing to control yet, or any more
   const open = !$('overlay').hidden;
   if (e.key === 'Escape') {
     send('speed', { index: open ? 1 : 0 });

@@ -5,7 +5,7 @@ import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
 
-/** Opens the game's WebSocket at ws://localhost:8080/game. By default only our own page may connect. */
+/** Opens the games' WebSocket at ws://localhost:8080/game?code=K7XQ. By default only our own page may connect. */
 @Configuration
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
