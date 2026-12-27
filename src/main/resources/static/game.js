@@ -119,7 +119,7 @@ function connect() {
   mine.binaryType = 'arraybuffer';
   mine.onmessage = e => {
     if (typeof e.data !== 'string') bytes = e.data;
-    else if (bytes) update(new Float32Array(bytes), JSON.parse(e.data));
+    else if (bytes) update(unpack(bytes), JSON.parse(e.data));
   };
   mine.onclose = e => {  // also called when connecting failed
     if (mine !== socket) return;
@@ -132,6 +132,15 @@ function connect() {
     if (!game) $('text').textContent = 'The server is not answering. This page keeps trying.';
     setTimeout(() => { if (mine === socket) connect(); }, 1000);  // the same game continues where it stopped
   };
+}
+
+// The other half of people() in GameView.java. We draw from one array: the time, then x, y and look of every person.
+function unpack(bytes) {
+  const n = (bytes.byteLength - 4) / 5, out = new Float32Array(1 + 3 * n);
+  const x = new Uint16Array(bytes, 4, n), y = new Uint16Array(bytes, 4 + 2 * n, n), look = new Int8Array(bytes, 4 + 4 * n, n);
+  out[0] = new Uint32Array(bytes, 0, 1)[0];
+  for (let i = 0; i < n; i++) { out[1 + 3 * i] = x[i] / 7; out[2 + 3 * i] = y[i] / 7; out[3 + 3 * i] = look[i]; }
+  return out;
 }
 
 function update(fresh, status) {

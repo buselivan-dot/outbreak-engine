@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.websocket.ContainerProvider;
 import jakarta.websocket.WebSocketContainer;
+import java.net.Socket;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -89,7 +90,7 @@ class GameSocketTest {
         assertTrue(code.matches("[A-Z2-9]{4}"), code);
         Player p = new Player(code);
         p.waitFor("time passes", s -> s.get("seconds").asLong() > 10 && s.get("speed").asInt() == 1);
-        assertEquals(4 * (1 + 3 * Room.POPULATION), p.bytes);
+        assertEquals(4 + 5 * Room.POPULATION, p.bytes);
     }
 
     @Test void clicksReachTheGame() throws Exception {
@@ -141,6 +142,22 @@ class GameSocketTest {
 
     @Test void anUnknownCodeIsRefused() throws Exception {
         assertEquals(4404, new Player("NOPE").closed.get(5, TimeUnit.SECONDS).getCode());
+    }
+
+    /** What the server sees when it is online: https ends at a proxy, which passes plain http on to us. */
+    @Test void worksBehindAnHttpsProxyButNotFromAnotherWebsite() throws Exception {
+        String code = newGame();
+        assertEquals(101, handshake(code, "https://zombies.example.com"));
+        assertEquals(403, handshake(code, "https://evil.example.com"));
+    }
+
+    int handshake(String code, String origin) throws Exception {
+        try (Socket s = new Socket("localhost", port)) {
+            s.getOutputStream().write(("GET /game?code=" + code + " HTTP/1.1\r\nHost: zombies.example.com\r\nX-Forwarded-Proto: https\r\n"
+                + "X-Forwarded-For: 203.0.113.7\r\nOrigin: " + origin + "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
+                + "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").getBytes());
+            return Integer.parseInt(new String(s.getInputStream().readNBytes(12)).substring(9));  // "HTTP/1.1 101"
+        }
     }
 
     @Test void aFullServerSaysSo() {

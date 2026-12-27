@@ -7,8 +7,8 @@ import java.util.List;
 import java.util.Queue;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,7 +25,7 @@ public class Room {
     private final String code;
     private final List<Street> streets;
     private final ObjectMapper json;
-    private final Queue<ClientMessage> inbox = new ConcurrentLinkedQueue<>();
+    private final Queue<ClientMessage> inbox = new ArrayBlockingQueue<>(20);
     private final Set<Viewer> viewers = ConcurrentHashMap.newKeySet();
 
     // Only frame() uses these (and the constructor, before the first frame).
@@ -51,7 +51,8 @@ public class Room {
 
     // ---- called from web threads ----
 
-    public void submit(ClientMessage message) { inbox.add(message); }
+    /** Nobody clicks 20 times in a tenth of a second, so when the inbox is full the rest is dropped. */
+    public void submit(ClientMessage message) { inbox.offer(message); }
 
     /** False if the room was closed a moment ago. */
     public synchronized boolean join(Viewer viewer) {

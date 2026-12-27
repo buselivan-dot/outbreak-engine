@@ -12,14 +12,24 @@ import java.util.Map;
 final class GameView {
     private GameView() {}
 
-    /** Raw 4-byte floats: seconds, then x, y and look of every person. The browser reads it as a Float32Array. */
+    static final double STEPS_PER_METRE = 7;  // 9225 m x 7 still fits into 2 bytes, and 14 cm is precise enough to draw
+
+    /**
+     * Where everyone is, as small as possible, because this goes over the internet 10 times a second:
+     * the time (4 bytes), then the x of everybody, the y of everybody (2 bytes each) and the look of everybody (1 byte).
+     * unpack() in game.js reads it.
+     */
     static byte[] people(Game game) {
         World world = game.world();
-        ByteBuffer out = ByteBuffer.allocate(4 * (1 + 3 * world.people().size())).order(ByteOrder.LITTLE_ENDIAN);
-        out.putFloat(world.seconds());
-        for (Person p : world.people()) {
+        int n = world.people().size();
+        ByteBuffer out = ByteBuffer.allocate(4 + 5 * n).order(ByteOrder.LITTLE_ENDIAN);
+        out.putInt(0, (int) world.seconds());
+        for (int i = 0; i < n; i++) {
+            Person p = world.people().get(i);
             Point at = p.position(world.city());
-            out.putFloat((float) at.x()).putFloat((float) at.y()).putFloat(look(p));
+            out.putShort(4 + 2 * i, (short) Math.round(at.x() * STEPS_PER_METRE));
+            out.putShort(4 + 2 * n + 2 * i, (short) Math.round(at.y() * STEPS_PER_METRE));
+            out.put(4 + 4 * n + i, (byte) look(p));
         }
         return out.array();
     }
